@@ -77,8 +77,9 @@ def build_steps(p):
     expo = (1.3272 * (20 - t) - 0.001053 * (t - 20) ** 2) / (t + 105)
     drho, dmu = (rho / RHO20 - 1) * 100, (mu / MU20 - 1) * 100
     steps.append(_step(
-        "Fluid properties of water", r"\rho(T)=\dfrac{999.83952+16.945176T-7.9870401{\times}10^{-3}T^2-46.170461{\times}10^{-6}T^3+105.56302{\times}10^{-9}T^4-280.54253{\times}10^{-12}T^5}{1+16.879850{\times}10^{-3}T},\qquad "
-                           r"\log_{10}\dfrac{\mu}{\mu_{20}}=\dfrac{1.3272\,(20-T)-0.001053\,(T-20)^2}{T+105}",
+        "Fluid properties of water", r"\begin{aligned}N(T)&=999.83952+16.945176\,T-7.9870401{\times}10^{-3}T^2\\&\quad-46.170461{\times}10^{-6}T^3+105.56302{\times}10^{-9}T^4-280.54253{\times}10^{-12}T^5\\"
+                           r"\rho(T)&=\dfrac{N(T)}{1+16.879850{\times}10^{-3}\,T}\\"
+                           r"\log_{10}\dfrac{\mu}{\mu_{20}}&=\dfrac{1.3272\,(20-T)-0.001053\,(T-20)^2}{T+105}\end{aligned}",
         [["T", "water temperature", "°C"], [r"\rho", "density", "kg/m³"], [r"\mu", "dynamic viscosity", "mPa·s"], [r"\mu_{20}", "viscosity of water at 20 °C (reference)", "1.002 mPa·s"]],
         [_calc("ρ", f"Kell (1975) polynomial evaluated at T = {_g(t)} °C", f"ρ = {rho:.2f} kg/m³", numeric=False),
          _calc("μ", f"1.002 × 10^((1.3272 × (20 − {_g(t)}) − 0.001053 × ({_g(t)} − 20)²) / ({_g(t)} + 105))", f"μ = {mu * 1000:.4f} mPa·s", f"1.002 × 10^({expo:.5f})")],

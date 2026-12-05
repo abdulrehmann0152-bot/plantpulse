@@ -417,14 +417,16 @@ def test_graph_annotates_the_operating_point_static_head_and_shut_off():
 
 def test_graph_note_is_wrapped_and_has_room_and_extrapolation_is_stated():
     fig, p = _figure()
-    note = next(a for a in fig.layout.annotations if a.xref == "paper")
+    note = next(a for a in fig.layout.annotations if a.xref == "paper" and a.text.startswith("How to read"))
     rows = note.text.split("<br>")
     assert all(len(r) <= 58 for r in rows) and "How to read this graph:" in rows[0] and fig.layout.margin.b >= 85 + len(rows) * 15
     assert "DOTTED" not in note.text                                                                  # not extrapolated here
     fig2, p2 = _figure(**SCENARIOS["extrapolated"])
-    assert p2["op"]["extrapolated"] and "DOTTED, extrapolated part" in " ".join(next(a for a in fig2.layout.annotations if a.xref == "paper").text.split("<br>")).replace("  ", " ")
+    assert p2["op"]["extrapolated"] and "DOTTED, extrapolated part" in " ".join(next(a for a in fig2.layout.annotations if a.xref == "paper" and a.text.startswith("How to read")).text.split("<br>")).replace("  ", " ")
     op_note = next(a for a in fig2.layout.annotations if a.text.startswith("<b>Operating point"))
-    assert op_note.ax < 0                                                                              # near the right edge the label is placed to the left, so it is not cut off
+    assert op_note.xref == "paper" and op_note.yref == "paper" and op_note.y > 0.9 and op_note.xanchor == "right"      # in the head-room above the curves, never on a curve
+    top = fig2.layout.yaxis.range[1]
+    assert all(max(t.y) <= top / 1.35 for t in fig2.data if t.name in ("System curve", "Pump curve", "Pump curve (extrapolated)"))   # every curve stays below the box
 
 # ====================================================================== the page
 def _page():

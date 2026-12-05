@@ -336,7 +336,7 @@ def test_the_renderer_shows_all_five_parts_and_still_shows_older_steps():
     md = [m.value for m in at.markdown]
     for label in ("**Governing equation**", "**Where**", "**Calculation**"):
         assert label in md
-    assert any(m.startswith("**Q_h**") and "- Substitution: `1.5 × 4.18 × (100 − 60)`" in m and "- Intermediate: `1.5 × 4.18 × 40`" in m and "- **Result: Q_h = 250.80 kW**" in m for m in md)
+    assert any(m.startswith("**$Q_{h}$**") and "- Substitution: `1.5 × 4.18 × (100 − 60)`" in m and "- Intermediate: `1.5 × 4.18 × 40`" in m and "- **Result: $Q_{h}$ = 250.80 kW**" in m for m in md)
     assert any("$Q_h$: heat given up by the hot fluid [kW]" in m for m in md) and len(at.latex) == 6 and "Z = 3 units" in " ".join(md)
 
 # ====================================================================== 6. the pages

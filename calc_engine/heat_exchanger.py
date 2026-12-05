@@ -4,6 +4,7 @@ SI units everywhere: temperature in deg C, flow in kg/s, Cp in J/(kg.K),
 heat in W, area in m2, U in W/(m2.K), fouling resistance in m2.K/W.
 """
 import math
+import re
 
 
 class InputError(ValueError):
@@ -187,16 +188,24 @@ def profile_note(p):
     return "\n".join(lines)
 
 
+def shell_count(flow):
+    """Number of 1-2 shells in series for 'shell_1_2' (1), 'shell_2_4' (2), 'shell_3_6' (3) ...; 0 for counter-flow and parallel flow."""
+    m = re.fullmatch(r"shell_(\d+)_(\d+)", str(flow))
+    return int(m[1]) if m and int(m[1]) >= 1 and int(m[2]) == 2 * int(m[1]) else 0
+
+
 def analyze(m_hot, cp_hot, th_in, th_out, m_cold, cp_cold, tc_in, tc_out,
             area, flow="counter", u_clean=None, *, balance_tol_pct=HEAT_BALANCE_TOL_PCT):
-    """Full performance check. flow: 'counter', 'parallel' or 'shell_1_2'."""
+    """Full performance check. flow: 'counter', 'parallel', 'shell_1_2' or N shells in series ('shell_2_4' ...)."""
     q_hot = heat_duty(m_hot, cp_hot, th_in, th_out)
     q_cold = heat_duty(m_cold, cp_cold, tc_in, tc_out)
     q_avg = (q_hot + q_cold) / 2.0
-    base_flow = "counter" if flow == "shell_1_2" else flow
+    n_shells = shell_count(flow)
+    base_flow = "counter" if n_shells else flow
     d1, d2 = terminal_differences(th_in, th_out, tc_in, tc_out, base_flow)
     lm = lmtd(th_in, th_out, tc_in, tc_out, base_flow)
-    f = correction_factor_1_2(th_in, th_out, tc_in, tc_out) if flow == "shell_1_2" else 1.0
+    f = (correction_factor_1_2(th_in, th_out, tc_in, tc_out) if n_shells == 1
+         else correction_factor_n_shells(th_in, th_out, tc_in, tc_out, n_shells) if n_shells else 1.0)
     u = overall_u(q_avg, area, lm, f)
     result = {"q_hot": q_hot, "q_cold": q_cold, "q_avg": q_avg,
               "mismatch_pct": heat_balance_mismatch_pct(q_hot, q_cold),

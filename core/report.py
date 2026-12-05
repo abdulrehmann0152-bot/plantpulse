@@ -6,7 +6,8 @@ import pandas as pd
 from fpdf import FPDF, FontFace
 
 NAVY, BLUE, RED, AMB, GRN, GREY, LIGHT = (11, 37, 69), (47, 109, 168), (214, 69, 80), (245, 166, 35), (46, 125, 79), (120, 130, 140), (244, 247, 250)
-STATUS = {"ok": ("HEALTHY", GRN), "warning": ("WATCH", AMB), "critical": ("ACTION NEEDED", RED), "nodata": ("NO DATA", GREY)}
+STATUS = {"ok": ("HEALTHY", GRN), "warning": ("WATCH", AMB), "critical": ("ACTION NEEDED", RED), "nodata": ("NO DATA", GREY),
+          "pending": ("CHECKING", BLUE), "data_quality": ("DATA QUALITY", AMB)}
 NAMES = {"heat_exchanger": "Heat exchanger", "pump": "Pump and pipeline"}
 
 
@@ -155,7 +156,7 @@ ACTIONS = {
 }
 
 
-def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=False, thresholds=(10.0, 25.0), events=None, compress=True):
+def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=False, thresholds=(10.0, 25.0), events=None, compress=True, extra_sections=None, balance_tol_pct=5.0):
     """Return the PDF as bytes. res: analysed DataFrame (rows with errors allowed)."""
     good = res[res["error"] == ""]
     p = eq["params"]
@@ -258,6 +259,13 @@ def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=Fa
             _para(pdf, f"- {a}")
         pdf.ln(2)
 
+    for heading, lines in extra_sections or []:
+        if pdf.get_y() > 235:
+            pdf.add_page()
+        _heading(pdf, heading)
+        for line in lines:
+            _para(pdf, f"- {line}", 8.5)
+        pdf.ln(2)
     if events:
         if pdf.get_y() > 230:
             pdf.add_page()
@@ -269,11 +277,11 @@ def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=Fa
         pdf.add_page()
     _heading(pdf, "Method and assumptions")
     if kind == "heat_exchanger":
-        arr = {"counter": "counter-flow", "parallel": "parallel flow", "shell_1_2": "1 shell pass / 2 tube passes"}[p["flow"]]
+        arr = {"counter": "counter-flow", "parallel": "parallel flow", "shell_1_2": "1 shell pass / 2 tube passes", "shell_2_4": "2 shell passes / 4 tube passes"}.get(p["flow"], p["flow"])
         _para(pdf, f"Equipment: area {p['area_m2']:g} m2, clean U {p['u_clean']:g} W/m2K, {arr}.", 8.5)
         _para(pdf, "Heat duty Q = m Cp dT (average of hot and cold side); U = Q / (A F LMTD); fouling resistance Rf = 1/U - 1/U_clean. "
                    "The digital twin predicts the clean exchanger's outlet temperatures with the effectiveness-NTU method at the same flows and inlet "
-                   "temperatures. Alerts: U more than " + f"{warn:g}% (watch) or {crit:g}% (act) below clean; hot/cold duty mismatch above 5% flags instrument problems.", 8.5)
+                   "temperatures. Alerts: U more than " + f"{warn:g}% (watch) or {crit:g}% (act) below clean; hot/cold duty mismatch above " + f"{balance_tol_pct:g}% flags instrument problems.", 8.5)
     else:
         _para(pdf, f"Equipment: pipe {p['d_mm']:g} mm x {p['length_m']:g} m, {p['material']}, fittings K = {p['sum_k']:g}, static head {p['static_m']:g} m.", 8.5)
         _para(pdf, "System curve H = H_static + (f L/D + K) v^2/2g with Swamee-Jain friction factor; pump curve is a quadratic fitted to three datasheet points. "

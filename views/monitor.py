@@ -3,7 +3,8 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
-from core import chart_notes, db, importer, report, units
+from core import chart_notes, db, importer, monitor_health_ui, monitor_import_ui, report, units
+from calc_engine import hx_health
 from calc_engine import monitor as mon
 from calc_engine.heat_exchanger import InputError
 
@@ -38,44 +39,7 @@ def flash(level, msg):
 
 
 logs = db.list_logs(user["id"], eid)
-with st.expander("Add readings: upload a CSV or load demo data", expanded=not logs):
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**Upload a CSV file**")
-        st.download_button("Download CSV template", mon.template_csv(kind), file_name=f"{kind}_template.csv",
-                           mime="text/csv", key=f"mon_tpl_{kind}")
-        with st.expander("My file uses other units"):
-            st.caption("The template uses °C, kg/s, kJ/kg·K, m³/h and m. If your plant log uses other units, pick them here and PlantPulse converts on import.")
-            cats = ({"temp": "Temperatures", "mass_flow": "Mass flows", "cp": "Specific heats"} if kind == "heat_exchanger"
-                    else {"vol_flow": "Flow", "head": "Head", "temp": "Water temperature"})
-            chosen = {cat: st.selectbox(label, units.unit_names(cat), key=f"mon_u_{cat}_{kind}") for cat, label in cats.items()}
-        up = st.file_uploader("Choose a CSV file", type=["csv"], key=f"mon_file_{eid}")
-        n1, n2 = st.columns([1, 2])
-        note_date = n1.date_input("Date of the note", value=date.today(), min_value=date(1990, 1, 1), max_value=date.today() + timedelta(days=366),
-                                  format="DD/MM/YYYY", key=f"mon_nd_{eid}",
-                                  help="The date the note is about, for example the day the tubes were cleaned. It is marked on the trend charts.")
-        note_txt = n2.text_input("Note for this dataset (optional)", max_chars=200, key=f"mon_nt_{eid}", placeholder="e.g. After chemical cleaning",
-                                 help="Tags this dataset with a note. It is saved in the equipment's maintenance history, drawn on the charts, and printed in the PDF report.")
-        if up is not None and st.button("Import this file", key="mon_import"):
-            try:
-                df, dropped = mon.parse_csv(up, kind)
-                df = mon.convert_units(df, kind, chosen)
-                n, msg = importer.save_import(user["id"], eid, df, note_date, note_txt)
-                flash("success", msg + f" Skipped {len(df) - n} already stored" + (f" and {dropped} invalid row(s)." if dropped else "."))
-            except InputError as e:
-                st.error(str(e))
-    with c2:
-        st.markdown("**Or try demo data** (synthetic, generated from the physical model)")
-        scn_map = ({"Fouling builds up over 60 days": "fouling", "Clean exchanger (healthy)": "clean"} if kind == "heat_exchanger"
-                   else {"Healthy pump": "healthy", "Valve throttled / line blocked": "throttled", "Worn pump": "worn"})
-        scn = st.selectbox("Scenario", list(scn_map), key="mon_scn")
-        if st.button("Load demo data", key="mon_demo"):
-            df = (mon.demo_hx(params, scenario=scn_map[scn]) if kind == "heat_exchanger"
-                  else mon.demo_pump(params, scenario=scn_map[scn]))
-            n = db.add_logs_bulk(user["id"], eid, mon.rows_for_db(df, demo=True))
-            flash("success", f"Loaded {n} demo reading(s).")
-        if logs and st.button("Delete all readings for this equipment", key="mon_delete"):
-            flash("success", f"Deleted {db.delete_logs(user['id'], eid)} reading(s).")
+monitor_import_ui.import_panel(user, eid, kind, params, logs, flash)
 
 if kind == "heat_exchanger":
     def _reset_alerts():
@@ -103,12 +67,23 @@ if not logs:
     st.stop()
 
 df = mon.df_from_logs(logs, kind)
-res = mon.analyze_hx(df, params) if kind == "heat_exchanger" else mon.analyze_pump(df, params)
-status, text = mon.hx_status(res, warn, crit) if kind == "heat_exchanger" else mon.pump_status(res)
-alerts = mon.alerts_hx(res, warn, crit) if kind == "heat_exchanger" else mon.alerts_pump(res)
+health = None
+if kind == "heat_exchanger":
+    hs, clean_events, baseline = monitor_health_ui.settings_panel(eid, df, params, data_notes)
+    try:
+        health = hx_health.assess(df, params, warn, crit, events=clean_events, baseline=baseline, **hs)
+    except InputError as err:
+        st.error(str(err))
+        st.stop()
+    health["settings"]["baseline_requested"] = baseline
+    res, status, text, alerts = health["res"], health["status"], health["text"], health["alerts"]
+else:
+    res = mon.analyze_pump(df, params)
+    status, text = mon.pump_status(res)
+    alerts = mon.alerts_pump(res)
 good = res[res["error"] == ""]
-{"ok": st.success, "warning": st.warning, "critical": st.error, "nodata": st.info}[status](
-    f"**{ {'ok': 'HEALTHY', 'warning': 'WATCH', 'critical': 'ACTION NEEDED', 'nodata': 'NO DATA'}[status] }:** {text}")
+{"ok": st.success, "warning": st.warning, "critical": st.error, "nodata": st.info, "pending": st.info, "data_quality": st.warning}[status](
+    f"**{monitor_health_ui.LEVEL_TEXT[status]}:** {text}")
 has_demo = mon.has_demo_rows(df)
 if has_demo:
     st.info("This equipment includes synthetic demo readings (generated from the physical model, not plant measurements).")
@@ -117,7 +92,7 @@ st.caption(f"{len(res)} readings from {res['timestamp'].min():%d %b %Y} to {res[
 if good.empty:
     st.dataframe(res, hide_index=True, width="stretch")
     st.stop()
-last = good.iloc[-1]
+last = health["trend"].iloc[-1] if health is not None and len(health["trend"]) else good.iloc[-1]
 
 
 events = chart_notes.event_markers(data_notes, good["timestamp"].min(), good["timestamp"].max())
@@ -157,12 +132,21 @@ if kind == "heat_exchanger":
     m2.metric("Fouling resistance Rf", f"{last['rf']:.6f} m²K/W")
     m3.metric("Duty (observed)", f"{last['q_kw']:,.0f} kW")
     m4.metric("Duty lost vs clean twin", f"{last['q_expected_kw'] - last['q_kw']:,.0f} kW", f"{last['shortfall_pct']:.1f}%", delta_color="off")
-    t1, t2, t3, t4 = st.tabs(["U and fouling trend", "Twin: expected vs observed", "Alerts and actions", "Data"])
+    if len(health["trend"]):
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Loss of U (smoothed)", f"{last['loss_smooth']:.1f}% ± {last['sigma_smooth']:.1f}",
+                  help="The median of the last trusted readings, with the uncertainty that your instruments cause (one standard deviation). The status uses this number, not one reading.")
+        k2.metric("Trusted readings", f"{health['dq']['trusted']} of {health['dq']['readings']}", help="Readings that are possible and pass the heat-balance check. Only these decide the status.")
+        k3.metric("Fail the heat balance", f"{health['dq']['quarantined']}", help="Quarantined readings: the hot and cold duties disagree by more than the tolerance. They are shown but not trusted.")
+        k4.metric("Status", monitor_health_ui.LEVEL_TEXT[status], help="HEALTHY, WATCH or ACTION NEEDED once an alert is confirmed; CHECKING when the loss is above a level but not yet proven; DATA QUALITY when no reading can be trusted.")
+    t1, t2, t3, t4, t5 = st.tabs(["U and fouling trend", "Twin: expected vs observed", "Alerts and actions", "Data", "Health details"])
     with t1:
-        u_clean = params["u_clean"]
-        line_chart([("Observed U", "u", BLUE, None)], "Overall U (W/m²K)",
-                   [(u_clean, GRN, "Clean U"), (u_clean * (1 - warn / 100), AMB, f"{warn:g}% loss (watch)"), (u_clean * (1 - crit / 100), RED, f"{crit:g}% loss (act)")])
-        line_chart([("Fouling resistance Rf", "rf", NAVY, None)], "Rf (m²K/W)")
+        fig = monitor_health_ui.u_figure(health, warn, crit)
+        mark_notes(fig)
+        st.plotly_chart(fig, width="stretch")
+        fig = monitor_health_ui.rf_figure(health, warn, crit)
+        mark_notes(fig)
+        st.plotly_chart(fig, width="stretch")
     with t2:
         st.write("The twin predicts the outlet temperatures of the **clean** exchanger at the same flows and inlets.")
         fig = go.Figure()
@@ -184,6 +168,8 @@ if kind == "heat_exchanger":
             st.write("- Use the Heat Exchanger calculator to test how a different flow or temperature would change U and duty.")
     with t4:
         st.dataframe(res.round({c: 3 for c in res.select_dtypes("number").columns}), hide_index=True, width="stretch")
+    with t5:
+        monitor_health_ui.details_tab(health, warn, crit)
 else:
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Latest flow", f"{last['flow_m3_h']:,.0f} m³/h")
@@ -237,7 +223,9 @@ note = st.text_input("Data source note (optional, printed on the report)", key="
 try:
     first_day, last_day = good["timestamp"].min().date().isoformat(), good["timestamp"].max().date().isoformat()
     report_events = sorted((n_ for n_ in data_notes if first_day <= n_["note_date"] <= last_day), key=lambda n_: n_["note_date"])
-    pdf_bytes = report.build_report(kind, eq, res, alerts, status, text, user, note, has_demo, thresholds=(warn, crit), events=report_events)
+    pdf_bytes = report.build_report(kind, eq, res, alerts, status, text, user, note, has_demo, thresholds=(warn, crit), events=report_events,
+                                    extra_sections=monitor_health_ui.report_sections(health, warn, crit) if health else None,
+                                    balance_tol_pct=health["settings"]["balance_tol_pct"] if health else 5.0)
     st.download_button("Download PDF report", pdf_bytes, mime="application/pdf", key="mon_pdf",
                        file_name=f"PlantPulse_{eq['tag']}_{date.today():%Y%m%d}.pdf")
 except Exception as e:  # never let a report problem break the monitor page

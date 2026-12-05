@@ -24,18 +24,18 @@ def operating_figure(coeffs, system_fn, pts, op, static, q_data_max, q_max, n=60
                     hovertemplate="%{x:.1f} m³/h, %{y:.2f} m<extra>datasheet point</extra>")
     x_end = q_max * 3600
     fig.add_shape(type="line", x0=0, x1=x_end, y0=static, y1=static, line=dict(color=b.GREY, width=1.5, dash="dash"))
-    fig.add_annotation(x=x_end, y=static, text=f"Static head {static:g} m (does not change with flow)", showarrow=False, xanchor="right", yanchor="bottom", font=dict(size=11, color=b.GREY))
+    fig.add_annotation(x=0, y=static, text=f"Static head {static:g} m (does not change with flow)", showarrow=False, xanchor="left", yanchor="top", yshift=-4, xshift=4, font=dict(size=11, color=b.GREY))      # below the line, at the left: no curve is there
     fig.add_annotation(x=0, y=coeffs[0], text=f"Shut-off head {coeffs[0]:.1f} m", showarrow=False, xanchor="left", yanchor="bottom", yshift=6, xshift=4, font=dict(size=11, color=b.BLUE))
 
     qx, hy = op["q"] * 3600, op["h"]
     for x0, x1, y0, y1 in ((0, qx, hy, hy), (qx, qx, 0, hy)):
         fig.add_shape(type="line", x0=x0, x1=x1, y0=y0, y1=y1, line=dict(color=b.RED, width=1, dash="dot"))
     fig.add_scatter(x=[qx], y=[hy], name="Operating point", mode="markers", marker=dict(color=b.RED, size=15, line=dict(color="white", width=2)))
-    fig.add_annotation(x=qx, y=hy, text=f"<b>Operating point</b><br>Q = {qx:,.1f} m³/h<br>H = {hy:.2f} m", showarrow=True, arrowhead=2, arrowcolor=b.RED, ax=-100 if qx > 0.6 * x_end else 70, ay=-70,
-                       align="left", bgcolor="white", bordercolor=b.RED, borderwidth=1, borderpad=5, font=dict(size=12, color=b.RED))
+    fig.add_annotation(xref="paper", yref="paper", x=0.99, y=0.985, xanchor="right", yanchor="top", showarrow=False, align="left",           # in the empty head-room above every curve
+                       text=f"<b>Operating point</b><br>Q = {qx:,.1f} m³/h<br>H = {hy:.2f} m", bgcolor="white", bordercolor=b.RED, borderwidth=1, borderpad=5, font=dict(size=12, color=b.RED))
     if hy - static > 0.3:
         fig.add_shape(type="line", x0=qx, x1=qx, y0=static, y1=hy, line=dict(color=b.RED, width=3))
-        fig.add_annotation(x=qx, y=(static + hy) / 2, text=f"friction + fittings<br>{hy - static:.2f} m", showarrow=False, xanchor="left", xshift=8, align="left", font=dict(size=11, color=b.RED))
+        fig.add_annotation(x=qx, y=(static + hy) / 2, text=f"friction + fittings<br>{hy - static:.2f} m", showarrow=False, xanchor="right", xshift=-8, align="right", font=dict(size=11, color=b.RED))      # left of the bracket: the dotted extrapolated curve runs to the right
 
     lines = ["How to read this graph:",
              "The pump runs where its curve (blue) crosses the system curve (navy): there the head the pump gives equals the head the pipeline needs.",
@@ -43,7 +43,7 @@ def operating_figure(coeffs, system_fn, pts, op, static, q_data_max, q_max, n=60
              "Diamonds are your datasheet points; the pump curve is a quadratic through them."]
     lines.append("The operating point lies on the DOTTED, extrapolated part of the curve, beyond your last datasheet point, so it is only indicative."
                  if op["extrapolated"] else "The dotted part of the pump curve (if shown) is extrapolated beyond your last datasheet point and is less reliable.")
-    top = max(coeffs[0], system_fn(q_max), hy) * 1.12
+    top = max(coeffs[0], system_fn(q_max), hy) * 1.38                  # head-room for the operating-point box
     fig.update_layout(xaxis=dict(title="Flow rate, Q (m³/h)", range=[0, x_end * 1.02]), yaxis=dict(title="Head, H (m)", range=[0, top]), template="plotly_white",
                       legend=dict(orientation="h", y=1.0, yanchor="bottom"))
     add_note(fig, lines, plot_height=400, margin_t=85)                      # room above the plot for a legend that wraps on a phone

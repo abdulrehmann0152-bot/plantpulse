@@ -48,6 +48,13 @@ def effectiveness(flow, ntu, cr):
         s = math.sqrt(1 + cr * cr)
         e = math.exp(-ntu * s)
         return 2 / (1 + cr + s * (1 + e) / (1 - e))
+    n = hx.shell_count(flow)
+    if n >= 2:                                    # n identical 1-2 shells in series (Kays and London): each shell has NTU/n
+        e1 = effectiveness("shell_1_2", ntu / n, cr)
+        if abs(cr - 1) < 1e-9:
+            return n * e1 / (1 + (n - 1) * e1)
+        g = ((1 - e1 * cr) / (1 - e1)) ** n
+        return (g - 1) / (g - cr)
     raise InputError("Unknown flow arrangement.")
 
 
