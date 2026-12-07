@@ -153,7 +153,10 @@ ACTIONS = {
                       "Compare with the datasheet curve after maintenance."],
     "system_resistance": ["Check that valves are open as intended.", "Check strainers, filters and scaling in the line.",
                           "Test valve positions with the What-if tab on the Pump page."],
+    "check_data": ["Check the flow meter calibration and the pressure gauge zero.", "Check that the head is measured between the suction and discharge connections.",
+                   "Check the water temperature input, then compare again with the datasheet curve."],
 }
+CAUSE_ACTION = {"wear": "pump_degraded", "resistance": "system_resistance", "data": "check_data"}
 
 
 def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=False, thresholds=(10.0, 25.0), events=None, compress=True, extra_sections=None, balance_tol_pct=5.0):
@@ -205,6 +208,8 @@ def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=Fa
     if good.empty:
         _para(pdf, "No valid readings could be analysed.")
         return bytes(pdf.output())
+    if "trend_ok" in good and good["trend_ok"].any():          # the pump twin: readings outside the datasheet range are not drawn as if they were expected values
+        good = good[good["trend_ok"]]
     last = good.iloc[-1]
     ts, tg = list(good["timestamp"]), good
 
@@ -232,9 +237,9 @@ def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=Fa
         y0 += 64
         _chart(pdf, 15, y0, 180, 62, "Deviation from the twin (%)",
                [("Vs pump curve", ts, list(tg["pump_dev_pct"]), BLUE, False), ("Vs system curve", ts, list(tg["sys_dev_pct"]), NAVY, False)],
-               [(5, AMB, "+5%"), (-5, AMB, "-5%")])
+               [(warn, AMB, f"+{warn:g}%"), (-warn, AMB, f"-{warn:g}%"), (crit, RED, f"+{crit:g}%"), (-crit, RED, f"-{crit:g}%")])
         pdf.set_y(y0 + 64)
-        actions = ACTIONS.get(last["status"], [])
+        actions = ACTIONS.get(CAUSE_ACTION.get(last["cause"]) if "cause" in last.index else last["status"], [])
 
     _heading(pdf, "Alerts")
     if alerts:
@@ -284,8 +289,10 @@ def build_report(kind, eq, res, alerts, status, text, user, note="", has_demo=Fa
                    "temperatures. Alerts: U more than " + f"{warn:g}% (watch) or {crit:g}% (act) below clean; hot/cold duty mismatch above " + f"{balance_tol_pct:g}% flags instrument problems.", 8.5)
     else:
         _para(pdf, f"Equipment: pipe {p['d_mm']:g} mm x {p['length_m']:g} m, {p['material']}, fittings K = {p['sum_k']:g}, static head {p['static_m']:g} m.", 8.5)
-        _para(pdf, "System curve H = H_static + (f L/D + K) v^2/2g with Swamee-Jain friction factor; pump curve is a quadratic fitted to three datasheet points. "
-                   "Each reading is compared with both curves (+/-5% tolerance); an alert needs two consecutive readings. Pump wear appears as a negative deviation "
-                   "from the pump curve; extra line resistance appears as a positive deviation from the system curve.", 8.5)
+        _para(pdf, "System curve H = H_static + (f L/D + K) v^2/2g with the Colebrook-White friction factor; the pump curve is a quadratic fitted to three datasheet points. "
+                   "A pump and its pipeline can only run where the two curves meet, so every reading is compared with both. The deviations are smoothed with a rolling median "
+                   "and an alert needs persistence over several readings and a deviation larger than the measurement uncertainty. " + f"Levels: watch at {warn:g}% and alarm at {crit:g}% off a curve. "
+                   "Head below the pump curve with the pipeline matching suggests wear; head above the system curve with the pump matching suggests extra resistance; "
+                   "off both curves suggests an instrument problem. Readings outside the datasheet flow range are not used.", 8.5)
     _para(pdf, "This is a screening aid based on the readings supplied. Confirm findings by inspection before maintenance decisions.", 8, GREY)
     return bytes(pdf.output())

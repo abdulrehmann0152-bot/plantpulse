@@ -27,7 +27,7 @@ def test_header_parts(header, expected):
 
 @pytest.mark.parametrize("header,cat,unit", [("Flow (m3/h)", "vol_flow", "m³/h"), ("flow_gpm", "vol_flow", "gpm (US)"), ("Flow L/s", "vol_flow", "L/s"), ("Flow (L/s)", "vol_flow", "L/s"),
                                              ("Temperature_C", "temp", "°C"), ("T [°F]", "temp", "°F"), ("T_K", "temp", "K"), ("Hot Flow kg/h", "mass_flow", "kg/h"),
-                                             ("hot_kg_h", "mass_flow", "kg/h"), ("Cp (kJ/kg.K)", "cp", None), ("Head_ft", "head", "ft"), ("Head", "head", None)])
+                                             ("hot_kg_h", "mass_flow", "kg/h"), ("Cp (kJ/kg.K)", "cp", "kJ/kg·K"), ("Cp (J/kg.K)", "cp", "J/kg·K"), ("Head_ft", "head", "ft"), ("Head", "head", None)])
 def test_units_are_read_from_the_header(header, cat, unit):
     assert ing.detect_unit(header, cat) == unit
 
@@ -35,7 +35,7 @@ def test_the_users_pump_file_columns_are_mapped_automatically():
     t = ing.read_table(user_file())
     m = ing.suggest_mapping(t.headers, "pump")
     assert t.headers == ["Date", "Flow_m3h", "Head_m", "Temperature_C"]
-    assert {c: m[c]["header"] for c in m} == {"timestamp": "Date", "flow_m3_h": "Flow_m3h", "head_m": "Head_m", "water_temp_c": "Temperature_C"}
+    assert {c: m[c]["header"] for c in m if m[c]["header"]} == {"timestamp": "Date", "flow_m3_h": "Flow_m3h", "head_m": "Head_m", "water_temp_c": "Temperature_C"}
     assert m["head_m"]["how"] == "exact" and m["timestamp"]["how"] == m["flow_m3_h"]["how"] == m["water_temp_c"]["how"] == "name"
 
 @pytest.mark.parametrize("headers", [
@@ -155,7 +155,7 @@ def test_the_users_pump_file_imports_correctly_without_editing():
     lines = [l for l in raw.decode().splitlines() if l.strip()]
     rows_in_file = len(lines) - 1
     assert r.ok and not r.needs
-    assert r.mapping == {"timestamp": "Date", "flow_m3_h": "Flow_m3h", "head_m": "Head_m", "water_temp_c": "Temperature_C"}
+    assert {c: h for c, h in r.mapping.items() if h} == {"timestamp": "Date", "flow_m3_h": "Flow_m3h", "head_m": "Head_m", "water_temp_c": "Temperature_C"}
     assert r.units == {"flow_m3_h": "m³/h", "head_m": "m", "water_temp_c": "°C"} and r.table_info["unit_source"] == {"flow_m3_h": "header", "head_m": "header", "water_temp_c": "header"}
     d = r.date_info
     assert d["order"] == "dayfirst" and d["certain"] and d["first"] == datetime(2026, 11, 1) and d["last"] == datetime(2026, 11, 30)

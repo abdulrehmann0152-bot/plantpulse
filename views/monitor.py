@@ -3,8 +3,8 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
-from core import chart_notes, db, importer, monitor_health_ui, monitor_import_ui, report, units
-from calc_engine import hx_health
+from core import chart_notes, db, importer, memo, monitor_fleet_ui, monitor_health_ui, monitor_import_ui, pump_health_ui, report, units
+from calc_engine import hx_health, pump_health
 from calc_engine import monitor as mon
 from calc_engine.heat_exchanger import InputError
 
@@ -23,6 +23,7 @@ if not items:
 
 NAMES = {"heat_exchanger": "Heat exchanger", "pump": "Pump & pipeline"}
 by_label = {f"{e['tag']} ({NAMES[e['eq_type']]})": e for e in items}
+monitor_fleet_ui.fleet_panel(user, items, {e["id"]: label for label, e in by_label.items()})
 eq = by_label[st.selectbox("Equipment", list(by_label), key="mon_eq")]
 kind, params, eid = eq["eq_type"], eq["params"], eq["id"]
 cfg = db.get_alert_settings(user["id"], eid)
@@ -35,6 +36,7 @@ if "flash" in st.session_state:
 
 def flash(level, msg):
     st.session_state["flash"] = (level, msg)
+    monitor_fleet_ui.bump()
     st.rerun()
 
 
@@ -67,20 +69,30 @@ if not logs:
     st.stop()
 
 df = mon.df_from_logs(logs, kind)
+n_all = len(df)
+win = st.radio("Readings to use", ["Last 7 days", "Last 30 days", "Last 90 days", "All readings"], index=3, horizontal=True, key=f"mon_range_{eid}",
+               help="Limits the status, the charts and the report to the most recent readings, counted back from the latest reading. 'All readings' uses everything that is stored. The forecast of a heat exchanger needs a long period.")
+if win != "All readings":
+    df = df[df["timestamp"] >= df["timestamp"].max() - pd.Timedelta(days=int(win.split()[1]))].reset_index(drop=True)
+    st.caption(f"Using the {len(df):,} readings of the {win.lower()} out of {n_all:,} stored.")
 health = None
 if kind == "heat_exchanger":
     hs, clean_events, baseline = monitor_health_ui.settings_panel(eid, df, params, data_notes)
     try:
-        health = hx_health.assess(df, params, warn, crit, events=clean_events, baseline=baseline, **hs)
+        health = memo.memo("hx", df, {"p": params, "w": warn, "c": crit, "hs": hs, "ev": [str(x) for x in clean_events], "b": baseline},
+                           lambda: hx_health.assess(df, params, warn, crit, events=clean_events, baseline=baseline, **hs))
     except InputError as err:
         st.error(str(err))
         st.stop()
     health["settings"]["baseline_requested"] = baseline
-    res, status, text, alerts = health["res"], health["status"], health["text"], health["alerts"]
 else:
-    res = mon.analyze_pump(df, params)
-    status, text = mon.pump_status(res)
-    alerts = mon.alerts_pump(res)
+    warn, crit, pump_over = pump_health_ui.settings_panel(eid)
+    try:
+        health = memo.memo("pump", df, {"p": params, "w": warn, "c": crit, "o": pump_over}, lambda: pump_health.assess(df, params, warn, crit, **pump_over))
+    except InputError as err:
+        st.error(str(err))
+        st.stop()
+res, status, text, alerts = health["res"], health["status"], health["text"], health["alerts"]
 good = res[res["error"] == ""]
 {"ok": st.success, "warning": st.warning, "critical": st.error, "nodata": st.info, "pending": st.info, "data_quality": st.warning}[status](
     f"**{monitor_health_ui.LEVEL_TEXT[status]}:** {text}")
@@ -116,6 +128,15 @@ def line_chart(series, ytitle, hlines=(), band=None):
     mark_notes(fig)
     fig.update_layout(yaxis_title=ytitle, template="plotly_white", legend=dict(orientation="h", y=1.12), margin=dict(t=30))
     st.plotly_chart(fig, width="stretch")
+
+
+def data_table(frame):
+    """The results table: all rows when short, the latest 1,000 when long (a browser should not draw 20,000 rows), with the whole table to download."""
+    shown = frame.round({c: 3 for c in frame.select_dtypes("number").columns})
+    if len(shown) > 1000:
+        st.caption(f"Showing the latest 1,000 of {len(shown):,} rows. Download the whole table to see the rest.")
+        st.download_button(f"Download all {len(shown):,} rows (CSV)", monitor_import_ui.csv_bytes(shown), file_name=f"PlantPulse_{eq['tag']}_analysis.csv", mime="text/csv", key="mon_all_rows_csv")
+    st.dataframe(shown.tail(1000), hide_index=True, width="stretch")
 
 
 def alert_table():
@@ -167,7 +188,7 @@ if kind == "heat_exchanger":
             st.write("- Check the trend of Rf: a steady rise points to fouling; a sudden jump points to a flow or instrument change.")
             st.write("- Use the Heat Exchanger calculator to test how a different flow or temperature would change U and duty.")
     with t4:
-        st.dataframe(res.round({c: 3 for c in res.select_dtypes("number").columns}), hide_index=True, width="stretch")
+        data_table(res)
     with t5:
         monitor_health_ui.details_tab(health, warn, crit)
 else:
@@ -176,28 +197,42 @@ else:
     m2.metric("Latest head", f"{last['head_m']:.1f} m")
     m3.metric("Deviation from pump curve", f"{last['pump_dev_pct']:+.1f}%")
     m4.metric("Deviation from system curve", f"{last['sys_dev_pct']:+.1f}%")
-    t1, t2, t3, t4 = st.tabs(["Head vs expected", "Deviation from twin", "Alerts and actions", "Data"])
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Trusted readings", f"{health['dq']['trusted']} of {health['dq']['readings']}", help="Readings that are possible, inside the datasheet flow range and above the static head. Only these decide the status.")
+    k2.metric("Outside the pump data", f"{health['dq']['extrapolated']}", help="Readings whose flow is beyond the datasheet curve. They are shown on the chart but not used for the status.")
+    k3.metric("Head deficit", f"{last['head_deficit_m']:.1f} m" if "head_deficit_m" in last.index and pd.notna(last["head_deficit_m"]) else "n/a", help="The pump-curve head at the measured flow minus the measured head, for the latest trusted reading.")
+    k4.metric("Status", monitor_health_ui.LEVEL_TEXT[status], help="HEALTHY, WATCH or ACTION NEEDED once an alert is confirmed; CHECKING when a deviation is not yet proven; DATA QUALITY when the readings cannot all be true or none can be used.")
+    t1, t2, t3, t4, t5 = st.tabs(["Head vs expected", "Deviation from twin", "Alerts and actions", "Data", "Health details"])
     with t1:
-        line_chart([("Measured head", "head_m", RED, None), ("Expected on pump curve", "h_pump_expected", BLUE, "dash"),
-                    ("Expected on system curve", "h_sys_expected", NAVY, "dot")], "Head (m)")
-        line_chart([("Measured flow", "flow_m3_h", BLUE, None)], "Flow (m³/h)")
+        fig = pump_health_ui.head_figure(health)
+        mark_notes(fig)
+        st.plotly_chart(fig, width="stretch")
+        fig = pump_health_ui.flow_figure(health)
+        mark_notes(fig)
+        st.plotly_chart(fig, width="stretch")
     with t2:
-        line_chart([("Vs pump curve (%)", "pump_dev_pct", BLUE, None), ("Vs system curve (%)", "sys_dev_pct", NAVY, None)],
-                   "Deviation (%)", [(5, AMB, "+5%"), (-5, AMB, "-5%")])
-        st.caption("Within ±5% is treated as normal. Pump wear shows as a negative deviation from the pump curve; "
-                   "extra line resistance shows as a positive deviation from the system curve.")
+        fig = pump_health_ui.deviation_figure(health)
+        mark_notes(fig)
+        st.plotly_chart(fig, width="stretch")
+        st.caption(f"Within ±{warn:g}% of a curve is treated as normal. The thin lines are single readings; the thick lines are the median of the last {health['settings']['window']} trusted readings, which decide the status. "
+                   "Pump wear shows as a negative deviation from the pump curve with the system curve matching; extra line resistance shows as a positive deviation from the system curve with the pump curve matching; "
+                   "a deviation from both curves points to an instrument problem.")
     with t3:
         alert_table()
-        advice = {"pump_degraded": ["Check impeller and wear rings for wear or damage.", "Check pump speed and suction conditions (strainer, NPSH).",
-                                    "Compare with the datasheet curve after maintenance."],
-                  "system_resistance": ["Check that discharge and suction valves are fully open as intended.", "Check strainers, filters and scaling in the line.",
-                                        "Use the What-if tab on the Pump page to see the effect of valve position."]}
-        if last["status"] in advice:
+        advice = {"wear": ["Check impeller and wear rings for wear or damage.", "Check pump speed and suction conditions (strainer, NPSH).",
+                           "Compare with the datasheet curve after maintenance."],
+                  "resistance": ["Check that discharge and suction valves are fully open as intended.", "Check strainers, filters and scaling in the line.",
+                                 "Use the What-if tab on the Pump page to see the effect of valve position."],
+                  "data": ["Check the flow meter calibration and the pressure gauge zero.", "Check that the head is measured between the suction and discharge connections, and that the gauge is at the pump level.",
+                           "Check the water temperature input, and the datasheet curve and static head in My Equipment."]}
+        if last["cause"] in advice:
             st.markdown("**Possible causes to check**")
-            for line in advice[last["status"]]:
+            for line in advice[last["cause"]]:
                 st.write(f"- {line}")
     with t4:
-        st.dataframe(res.round({c: 3 for c in res.select_dtypes("number").columns}), hide_index=True, width="stretch")
+        data_table(res)
+    with t5:
+        pump_health_ui.details_tab(health)
 
 
 with st.expander(f"Data notes ({len(data_notes)})"):
@@ -224,8 +259,8 @@ try:
     first_day, last_day = good["timestamp"].min().date().isoformat(), good["timestamp"].max().date().isoformat()
     report_events = sorted((n_ for n_ in data_notes if first_day <= n_["note_date"] <= last_day), key=lambda n_: n_["note_date"])
     pdf_bytes = report.build_report(kind, eq, res, alerts, status, text, user, note, has_demo, thresholds=(warn, crit), events=report_events,
-                                    extra_sections=monitor_health_ui.report_sections(health, warn, crit) if health else None,
-                                    balance_tol_pct=health["settings"]["balance_tol_pct"] if health else 5.0)
+                                    extra_sections=(monitor_health_ui.report_sections(health, warn, crit) if kind == "heat_exchanger" else pump_health_ui.report_sections(health)),
+                                    balance_tol_pct=health["settings"].get("balance_tol_pct", 5.0))
     st.download_button("Download PDF report", pdf_bytes, mime="application/pdf", key="mon_pdf",
                        file_name=f"PlantPulse_{eq['tag']}_{date.today():%Y%m%d}.pdf")
 except Exception as e:  # never let a report problem break the monitor page

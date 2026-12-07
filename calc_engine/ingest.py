@@ -37,6 +37,14 @@ def normalize(text):
     return re.sub(r"[^a-z0-9]+", "_", t.lower()).strip("_")
 
 
+def norm_flat(text):
+    """Lower-case first, then separators to underscores: for UNITS, where kPa, MPa and kW must not be split at the capital letter."""
+    t = str(text).strip()
+    for a, b in (("°", "deg"), ("³", "3"), ("²", "2"), ("µ", "u"), ("·", "_"), ("%", "pct")):
+        t = t.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "_", t.lower()).strip("_")
+
+
 UNIT_ALIASES = {
     "temp": {"c": "°C", "degc": "°C", "deg_c": "°C", "celsius": "°C", "f": "°F", "degf": "°F", "deg_f": "°F", "fahrenheit": "°F", "k": "K", "kelvin": "K"},
     "vol_flow": {"m3_h": "m³/h", "m3h": "m³/h", "m3_hr": "m³/h", "m3hr": "m³/h", "cmh": "m³/h", "m3_s": "m³/s", "m3s": "m³/s", "m3_min": "m³/min",
@@ -45,8 +53,20 @@ UNIT_ALIASES = {
                   "lb_s": "lb/s", "lb_min": "lb/min", "lb_h": "lb/h"},
     "cp": {"kj_kgk": "kJ/kg·K", "kj_kg_k": "kJ/kg·K", "j_kgk": "J/kg·K", "j_kg_k": "J/kg·K", "kcal_kgc": "kcal/kg·°C", "btu_lbf": "BTU/lb·°F"},
     "head": {"m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m", "ft": "ft", "feet": "ft", "cm": "cm", "in": "in", "mm": "mm"},
+    "power": {"kw": "kW", "w": "W", "mw": "MW", "hp": "hp"},
+    "pressure": {"kpa": "kPa", "pa": "Pa", "mpa": "MPa", "bar": "bar", "mbar": "mbar", "atm": "atm", "psi": "psi", "kgf_cm2": "kgf/cm²",
+                 "kpa_abs": "kPa", "kpaa": "kPa", "kpa_a": "kPa", "bar_abs": "bar", "bara": "bar", "bar_a": "bar", "psia": "psi", "psi_abs": "psi", "psi_a": "psi",
+                 "pa_abs": "Pa", "mpa_abs": "MPa", "kpa_absolute": "kPa", "bar_absolute": "bar", "atm_abs": "atm"},
 }
-SI_DEFAULT = {"temp": "°C", "vol_flow": "m³/h", "mass_flow": "kg/s", "cp": "kJ/kg·K", "head": "m"}
+GAUGE_MARKS = {"barg", "bar_g", "bar_gauge", "bar_gage", "kpag", "kpa_g", "kpa_gauge", "psig", "psi_g", "psi_gauge", "pag", "pa_g", "mpag", "mpa_g", "gauge", "gage"}
+
+
+def is_gauge(header):
+    """True when the header says the pressure is a gauge pressure (barg, kPag, psig, 'gauge')."""
+    _, unit = header_parts(header)
+    marks = {norm_flat(unit)} if unit else set()
+    return bool((marks | set(norm_flat(header).split("_")) | {norm_flat(header)}) & GAUGE_MARKS)
+SI_DEFAULT = {"temp": "°C", "vol_flow": "m³/h", "mass_flow": "kg/s", "cp": "kJ/kg·K", "head": "m", "power": "kW", "pressure": "kPa"}
 
 
 def header_parts(header):
@@ -55,7 +75,7 @@ def header_parts(header):
     m = re.search(r"[\(\[]([^\)\]]+)[\)\]]\s*$", h)
     if m:
         return h[:m.start()].strip(), m.group(1).strip()
-    toks = normalize(h).split("_")
+    toks = norm_flat(h).split("_")
     known = {a for table in UNIT_ALIASES.values() for a in table}
     for n in (2, 1):
         if len(toks) > n and "_".join(toks[-n:]) in known:
@@ -66,7 +86,7 @@ def header_parts(header):
 def detect_unit(header, category):
     """The unit named in the header for this category, or None."""
     _, unit = header_parts(header)
-    return UNIT_ALIASES[category].get(normalize(unit)) if unit else None
+    return UNIT_ALIASES[category].get(norm_flat(unit)) if unit else None
 
 
 # ---------------------------------------------------------------------------- column mapping
@@ -79,6 +99,8 @@ SYNONYMS = {
     "flow_m3_h": _syn("flow", "flow rate", "flowrate", "q", "discharge", "discharge flow", "capacity", "volumetric flow", "pump flow", "flow_m3h", "flow m3/h"),
     "head_m": _syn("head", "pump head", "total head", "tdh", "total dynamic head", "differential head"),
     "water_temp_c": _syn("temperature", "temp", "water temp", "water temperature", "fluid temp", "fluid temperature", "t water", "temp c"),
+    "power_kw": _syn("power", "motor power", "electrical power", "input power", "pump power", "kw", "power kw", "absorbed power"),
+    "suction_kpa": _syn("suction pressure", "suction", "inlet pressure", "ps", "p suction", "suction abs", "suction pressure abs", "pump inlet pressure"),
     "m_hot_kg_s": _syn("m hot", "mh", "m h", "mdot hot", "mdot h", "hot flow", "flow hot", "hot mass flow", "mass flow hot", "hot side flow", "hot flow rate"),
     "m_cold_kg_s": _syn("m cold", "mc", "m c", "mdot cold", "mdot c", "cold flow", "flow cold", "cold mass flow", "mass flow cold", "cold side flow", "cold flow rate"),
     "cp_hot_kj_kgk": _syn("cp hot", "hot cp", "cp h", "specific heat hot", "hot specific heat", "cph"),
@@ -106,6 +128,10 @@ def _guess(canon, toks):
         return has("head", "tdh")
     if canon == "water_temp_c":
         return has("temp", "temperature", "water") and not has(*FORBID_WATER_TEMP)
+    if canon == "power_kw":
+        return has("power", "kw") and not has("hot", "cold")
+    if canon == "suction_kpa":
+        return has("suction") or (has("inlet") and has("pressure"))
     side = "hot" if "hot" in canon else "cold"
     if not has(side):
         return False
@@ -369,6 +395,12 @@ def validate_rows(df, kind, arrangement="counter"):
         if "water_temp_c" in df:
             t = col("water_temp_c")
             flag(~np.isnan(t) & ((t < 0) | (t > 100)), lambda i: f"the water temperature {t[i]:g} °C is outside 0 to 100 °C (liquid water)")
+        if "power_kw" in df:
+            p = col("power_kw")
+            flag(~np.isnan(p) & (p <= 0), lambda i: f"the power must be greater than zero while the pump delivers flow (it is {p[i]:g} kW)")
+        if "suction_kpa" in df:
+            ps = col("suction_kpa")
+            flag(~np.isnan(ps) & (ps <= 0), lambda i: f"the absolute suction pressure must be greater than zero (it is {ps[i]:g} kPa); a gauge reading needs the atmospheric pressure added")
         return ["; ".join(r) for r in reasons]
     base = "counter" if arrangement.startswith("shell") else arrangement
     vals = {c: col(c) for c in HX_LABELS}
@@ -436,6 +468,8 @@ def ingest(raw, kind, *, arrangement="counter", mapping=None, units=None, date_o
             needs.append(f"constant:{c}")
     if mapping is None and any(suggestion[c]["how"] == "guess" for c in wanted if final_map.get(c)):
         needs.append("confirm_mapping")
+    if kind == "pump" and final_map.get("suction_kpa") in table.headers and is_gauge(final_map["suction_kpa"]):
+        needs.append("gauge:suction_kpa")                      # NPSH needs ABSOLUTE pressure: a gauge column must not be used as if it were
     n = len(table.df)
     if n == 0:
         needs.append("no_data_rows")

@@ -14,6 +14,7 @@ from core.equipment_export import safe
 from core.unit_ui import unit_input as ui
 
 LABELS = {"timestamp": "Date and time", "flow_m3_h": "Flow", "head_m": "Head", "water_temp_c": "Water temperature (optional)",
+          "power_kw": "Electrical power (optional)", "suction_kpa": "Suction pressure, absolute (optional)",
           "m_hot_kg_s": "Hot flow", "cp_hot_kj_kgk": "Hot Cp", "t_hot_in_c": "Hot inlet temperature", "t_hot_out_c": "Hot outlet temperature",
           "m_cold_kg_s": "Cold flow", "cp_cold_kj_kgk": "Cold Cp", "t_cold_in_c": "Cold inlet temperature", "t_cold_out_c": "Cold outlet temperature"}
 HOW = {"exact": "✓ exact name", "name": "✓ recognised name", "guess": "⚠ guessed from its words: please check"}
@@ -42,6 +43,9 @@ def csv_bytes(df):
 
 def need_text(need):
     key, _, col = need.partition(":")
+    if key == "gauge":
+        return ("The suction pressure column is a gauge pressure. NPSH needs ABSOLUTE pressure: add the atmospheric pressure (about 101.3 kPa at sea level, less at altitude) "
+                "to your readings, or choose '(not in my file)' for this column.")
     if key in ("map", "constant"):
         return (f"Choose the column for '{LABELS.get(col, col)}'." if key == "map" else f"Type the fixed value for '{LABELS.get(col, col)}'.")
     return {"date_order": "Choose the date format below. The file cannot tell by itself.", "date_format": "The date column mixes formats (see the message above).",
@@ -51,7 +55,8 @@ def need_text(need):
 def _csv_tab(user, eid, kind, params, flash):
     st.markdown("**Upload a CSV file**")
     st.download_button("Download CSV template", mon.template_csv(kind), file_name=f"PlantPulse_{kind}_template.csv", mime="text/csv", key=f"mon_tpl_{kind}")
-    st.caption("Your column names do not have to match the template. PlantPulse recognises common names (Date, Flow_m3h, Head (m), T_hot_in ...) and shows how it understood each one before anything is saved.")
+    st.caption("Your column names do not have to match the template. PlantPulse recognises common names (Date, Flow_m3h, Head (m), T_hot_in ...) and shows how it understood each one before anything is saved."
+               + (" For a pump you can also add water temperature, electrical power and the ABSOLUTE suction pressure: they give the efficiency, the energy per cubic metre and a cavitation check." if kind == "pump" else ""))
     up = st.file_uploader("Choose a CSV file", type=["csv"], key=f"mon_file_{eid}")
     res, confirm = None, True
     if up is not None:

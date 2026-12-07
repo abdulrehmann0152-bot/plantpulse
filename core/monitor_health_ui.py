@@ -8,6 +8,7 @@ import streamlit as st
 
 from calc_engine import hx_health
 from core import branding as b
+from core import downsample
 
 Z_CHOICES = {"80% (z = 0.84)": 0.84, "90% (z = 1.28)": 1.28, "95% (z = 1.64)": 1.64}
 AS_CLEANED = "As-cleaned U: the median after the latest cleaning"
@@ -49,12 +50,12 @@ def settings_panel(eid, df, params, notes):
     return s, events, ("post_cleaning" if base_label == AS_CLEANED else "design")
 
 
-def u_figure(h, warn, crit):
+def u_figure(h, warn, crit, max_points=2000):
     r, ub = h["res"], h["baseline"]["u_used"]
-    good = r[r["valid"]]
+    good = downsample.minmax(r[r["valid"]], ["u"], max_points, keep=r["quarantined"][r["valid"]].to_numpy())
     fig = go.Figure()
     fig.add_scatter(x=good["timestamp"], y=good["u"], name="Observed U", line=dict(color=b.BLUE, width=3))
-    t = r[r["trend_ok"]]
+    t = downsample.minmax(r[r["trend_ok"]], ["u", "loss_smooth"], max_points)
     if len(t):
         band = 1.645 * t["u"] * t["u_rel_sigma"]
         fig.add_scatter(x=list(t["timestamp"]) + list(t["timestamp"])[::-1], y=list(t["u"] + band) + list(t["u"] - band)[::-1], fill="toself", fillcolor="rgba(47,109,168,0.15)",
@@ -70,9 +71,9 @@ def u_figure(h, warn, crit):
     return fig
 
 
-def rf_figure(h, warn, crit):
+def rf_figure(h, warn, crit, max_points=2000):
     r, ub, f = h["res"], h["baseline"]["u_used"], h["forecast"]
-    good = r[r["valid"]]
+    good = downsample.minmax(r[r["valid"]], ["rf"], max_points)
     fig = go.Figure()
     fig.add_scatter(x=good["timestamp"], y=good["rf"], name="Fouling resistance Rf", line=dict(color=b.NAVY, width=3))
     if f.get("status") == "ok":

@@ -18,7 +18,7 @@ from .heat_exchanger import InputError
 HX_COLUMNS = ["timestamp", "m_hot_kg_s", "cp_hot_kj_kgk", "t_hot_in_c", "t_hot_out_c",
               "m_cold_kg_s", "cp_cold_kj_kgk", "t_cold_in_c", "t_cold_out_c"]
 PUMP_COLUMNS = ["timestamp", "flow_m3_h", "head_m"]
-PUMP_OPTIONAL = ["water_temp_c"]
+PUMP_OPTIONAL = ["water_temp_c", "power_kw", "suction_kpa"]      # power: electrical power drawn (kW); suction: absolute pressure at the pump suction flange (kPa)
 WARN_LOSS, CRIT_LOSS, MISMATCH_TOL = 10.0, 25.0, 5.0      # defaults: the user can set their own per exchanger
 
 
@@ -293,7 +293,7 @@ def df_from_logs(logs, kind):
 COLUMN_CATEGORIES = {
     "heat_exchanger": {"t_hot_in_c": "temp", "t_hot_out_c": "temp", "t_cold_in_c": "temp", "t_cold_out_c": "temp",
                        "m_hot_kg_s": "mass_flow", "m_cold_kg_s": "mass_flow", "cp_hot_kj_kgk": "cp", "cp_cold_kj_kgk": "cp"},
-    "pump": {"flow_m3_h": "vol_flow", "head_m": "head", "water_temp_c": "temp"},
+    "pump": {"flow_m3_h": "vol_flow", "head_m": "head", "water_temp_c": "temp", "power_kw": "power", "suction_kpa": "pressure"},
 }
 
 
